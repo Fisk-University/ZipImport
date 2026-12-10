@@ -55,6 +55,22 @@ return [
                                     ],
                                 ],
                             ],
+                            // Short link used in the import history: sends the
+                            // browser on to the job's updated CSV in storage.
+                            'csv' => [
+                                'type' => 'Segment',
+                                'options' => [
+                                    'route' => '/csv/:id',
+                                    'constraints' => [
+                                        'id' => '\d+',
+                                    ],
+                                    'defaults' => [
+                                        '__NAMESPACE__' => 'ZipImport\Controller',
+                                        'controller' => 'Index',
+                                        'action' => 'csv',
+                                    ],
+                                ],
+                            ],
                         ],
                     ],
                 ],
