@@ -13,7 +13,7 @@ S3_BUCKET="rw.rosenwald-ci-cd-logs-backups"
 LOG_DIR="/backup/logs/modules"
 BACKUP_DIR="/backup/Rosenwald/modules/${MODULE_NAME}_${TAG}"
 DEST_PATH="/var/www/html/omeka-s/modules/$MODULE_NAME"
-SRC_PATH="/tmp/deployed-module"
+SRC_PATH="${3:-/tmp/deployed-module}"  # the unpacked release; the SSM command passes its own temp folder
 
 mkdir -p "$LOG_DIR" "$BACKUP_DIR"
 LOG_FILE="$LOG_DIR/module_deploy_${MODULE_NAME}_${TAG}.log"
@@ -60,7 +60,8 @@ if [ "$FAIL" == "1" ]; then
 fi
 
 # Upload logs
-rm -rf /tmp/module-artifact.zip /tmp/deployed-module
+# The SSM command removes its own temp folder when it ends. Old-style runs used fixed paths:
+if [ "$SRC_PATH" = "/tmp/deployed-module" ]; then rm -rf /tmp/module-artifact.zip /tmp/deployed-module; fi
 aws s3 cp "$LOG_FILE" "s3://${S3_BUCKET}/${ENV}/logs/modules/${MODULE_NAME}_deploy_${TAG}.log"
 aws s3 cp --recursive "$BACKUP_DIR/" "s3://${S3_BUCKET}/${ENV}/backups/modules/${MODULE_NAME}_${TAG}/"
 echo "[COMPLETE] $MODULE_NAME module deployment successful: $TAG" | tee -a "$LOG_FILE"
