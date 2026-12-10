@@ -47,6 +47,18 @@ jobs:
           MODULE_NAME="ZipImport"
           TAG="${{ needs.parse-env.outputs.tag_name }}"
           ZIP_NAME="${MODULE_NAME}_${TAG}.zip"
+
+          # The release tag is the version (v1.2.5-dev -> 1.2.5). Write it into config/module.ini
+          # so the deployed copy always matches the tag. Nothing to edit by hand.
+          VERSION="${TAG#v}"
+          VERSION="${VERSION%-*}"
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag $TAG is not in the form vX.Y.Z-env"
+            exit 1
+          fi
+          perl -pi -e 's/^version\s*=.*$/version = "'"$VERSION"'"/' config/module.ini
+          grep -q "^version = \"$VERSION\"$" config/module.ini || { echo "::error::Could not set the version in config/module.ini"; exit 1; }
+          echo "Version set to $VERSION in config/module.ini"
           # Exclude unnecessary .zip file from repo
           zip -r "$ZIP_NAME" . -x ".git/*" "GitHub Sample Upload Structure.zip"
 

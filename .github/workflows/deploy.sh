@@ -30,6 +30,17 @@ fi
 mkdir -p "$DEST_PATH"
 rsync -av "$SRC_PATH/" "$DEST_PATH/" >> "$LOG_FILE"
 
+# Tell Omeka about the new version, the same as clicking "Upgrade" in the admin, so the
+# module stays switched on. Changes nothing when the version is the same or lower.
+echo "[STEP] Updating Omeka's record of the module version..." | tee -a "$LOG_FILE"
+sudo -u www-data php "$DEST_PATH/.github/workflows/omeka-upgrade.php" "$MODULE_NAME" > /tmp/rwcf-upgrade-$$.txt 2>&1 && UPGRADE_OK=1 || UPGRADE_OK=0
+tee -a "$LOG_FILE" < /tmp/rwcf-upgrade-$$.txt
+rm -f /tmp/rwcf-upgrade-$$.txt
+if [ "$UPGRADE_OK" != "1" ]; then
+  echo "[ERROR] Omeka upgrade step failed" | tee -a "$LOG_FILE"
+  FAIL=1
+fi
+
 # Validations
 echo "[STEP] Validating structure..." | tee -a "$LOG_FILE"
 
