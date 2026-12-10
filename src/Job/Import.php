@@ -489,26 +489,78 @@ class Import extends CSVImport\Job\Import
 
         $this->store->put($csvPath, $relativePath);
         $url = $this->store->getUri($relativePath);
-        $this->appendToComment("<a href='$url' download='$filename'>Updated CSV</a>");
+
+        // Keep the full storage address in the job, and put a short link to
+        // it in the comment (see IndexController::csvAction).
+        $args = $this->job->getArgs();
+        $args['zipimport_csv_url'] = $url;
+        $this->job->setArgs($args);
+
+        $shortUrl = $this->getServiceLocator()->get('Router')->assemble(
+            ['id' => $this->job->getId()],
+            ['name' => 'admin/zip-import/csv']
+        );
+        $this->setCommentWithLink("<a href='" . htmlspecialchars($shortUrl, ENT_QUOTES) . "'>Updated CSV</a>");
     }
 
     /**
-     * Append something to the job comment. Only effective before the job ends.
-     * @param string $append
-     * @param string $delim
+     * Most characters the import history can store for a comment
+     * (csvimport_import.comment is varchar(255)).
+     */
+    const COMMENT_MAX_LENGTH = 255;
+
+    /**
+     * Set the job comment to the typed note, as plain text, followed by a
+     * link. The history page prints the comment as HTML, so the note is
+     * escaped, and the link must never be cut off: if both don't fit in the
+     * history's 255 characters, the note is shortened, never the link. The
+     * note as typed stays in the job's zipimport_note argument.
+     *
+     * Only effective before the job ends.
+     *
+     * @param string $link
      * @return void
      */
-    protected function appendToComment($append, $delim = '<br/>')
+    protected function setCommentWithLink($link)
     {
         $args = $this->job->getArgs();
-
-        $comment = $args['comment'] ?? '';
-        if (strlen($comment) > 0)
-            $comment .= $delim;
-        $comment .= $append;
-
-        $args['comment'] = $comment;
+        $note = (string) ($args['zipimport_note'] ?? $args['comment'] ?? '');
+        $args['zipimport_note'] = $note;
+        $args['comment'] = self::buildComment($note, $link);
         $this->job->setArgs($args);
+    }
+
+    /**
+     * Escaped note + <br/> + link, no longer than COMMENT_MAX_LENGTH bytes.
+     *
+     * @param string $note
+     * @param string $link
+     * @return string
+     */
+    public static function buildComment($note, $link)
+    {
+        $note = trim($note);
+        if ($note === '') {
+            return $link;
+        }
+
+        $delim = '<br/>';
+        $room = self::COMMENT_MAX_LENGTH - strlen($delim) - strlen($link);
+        $escaped = htmlspecialchars($note, ENT_QUOTES);
+        if (strlen($escaped) > $room) {
+            // Shorten the typed text before escaping, so an escape such as
+            // &amp; is never cut in half, and mark it with an ellipsis.
+            $text = $note;
+            do {
+                $text = mb_substr($text, 0, mb_strlen($text) - 1);
+                $escaped = htmlspecialchars(rtrim($text), ENT_QUOTES) . '…';
+            } while ($text !== '' && strlen($escaped) > $room);
+            if ($text === '') {
+                return $link;
+            }
+        }
+
+        return $escaped . $delim . $link;
     }
 
     /**

@@ -360,4 +360,29 @@ class IndexController extends CSVImport\Controller\IndexController
         // Not found
         return null;
     }
+
+    /**
+     * The short "Updated CSV" link in the import history points here. Sends
+     * the browser on to the job's updated CSV in storage.
+     *
+     * Newer jobs keep the address in the zipimport_csv_url job argument. Older
+     * jobs only have it inside the full comment kept in the job's arguments.
+     *
+     * @return \Laminas\Http\Response
+     */
+    public function csvAction()
+    {
+        $jobId = (int) $this->params('id');
+        $args = $this->api()->read('jobs', $jobId)->getContent()->args() ?: [];
+
+        $url = $args['zipimport_csv_url'] ?? null;
+        if (!$url && preg_match("/href='(https?:\/\/[^']+)'/", (string) ($args['comment'] ?? ''), $m)) {
+            $url = $m[1];
+        }
+        if (!$url || !preg_match('#^https?://#', $url)) {
+            throw new \Omeka\Mvc\Exception\NotFoundException('No updated CSV for this job.');
+        }
+
+        return $this->redirect()->toUrl($url);
+    }
 }
