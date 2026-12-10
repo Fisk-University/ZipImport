@@ -66,17 +66,28 @@ jobs:
           S3_BUCKET="${{ secrets.S3_BUCKET_NAME }}"
           ZIP_NAME="ZipImport_${TAG}.zip"
 
+          # Each deploy unpacks into its own new folder, removed when the command ends,
+          # so two module deploys can never mix files. See rosenwald-ops
+          # reports/2026-12-10-unitedsearch-stray-files.md.
+          SSM_PARAMS=$(jq -nc \
+            --arg src "s3://$S3_BUCKET/$ENV/artifacts/modules/$ZIP_NAME" \
+            --arg env "$ENV" --arg tag "$TAG" --arg mod "ZipImport" \
+            '{commands: [
+              "set -e",
+              ("D=$(mktemp -d /tmp/rwcf-deploy-" + $mod + ".XXXXXX)"),
+              "trap \"rm -rf -- \\\"$D\\\"\" EXIT",
+              ("aws s3 cp " + $src + " \"$D/artifact.zip\""),
+              "unzip -q \"$D/artifact.zip\" -d \"$D/module\"",
+              "chmod +x \"$D/module/.github/workflows/deploy.sh\"",
+              ("\"$D/module/.github/workflows/deploy.sh\" " + $env + " " + $tag + " \"$D/module\"")
+            ]}')
+
           echo "Starting deployment..."
           CMD_ID=$(aws ssm send-command \
             --document-name "AWS-RunShellScript" \
             --instance-ids "$INSTANCE_ID" \
             --comment "Deploy ZipImport Module $TAG" \
-            --parameters "commands=[
-            \"aws s3 cp s3://$S3_BUCKET/$ENV/artifacts/modules/$ZIP_NAME /tmp/module-artifact.zip\",
-            \"unzip -o /tmp/module-artifact.zip -d /tmp/deployed-module\",
-            \"chmod +x /tmp/deployed-module/.github/workflows/deploy.sh\",
-            \"/tmp/deployed-module/.github/workflows/deploy.sh $ENV $TAG\"
-            ]" \
+            --parameters "$SSM_PARAMS" \
             --region us-east-1 \
             --query "Command.CommandId" \
             --output text)
