@@ -81,10 +81,127 @@ class Import extends CSVImport\Job\Import
     public function perform()
     {
         $this->initalizeFileMap();
-        $this->generateChecksumManifest();
+
+        // Every folder and file in the zip must match an Identifier in the
+        // spreadsheet. If any don't, nothing is imported, so the zip can be
+        // fixed and uploaded again without creating duplicates.
+        $this->mismatches = $this->findMismatches();
+        if ($this->mismatches) {
+            $this->blocked = true;
+            $this->getServiceLocator()->get('Omeka\Logger')->err($this->mismatchMessage($this->mismatches));
+        } else {
+            $this->generateChecksumManifest();
+        }
+
         parent::perform();
-        $this->validateFileIntegrity();
-        $this->logSkippedFilesSummary();
+
+        if (!$this->blocked) {
+            $this->validateFileIntegrity();
+            $this->logSkippedFilesSummary();
+        }
+    }
+
+    /**
+     * True when the zip failed the folder check and nothing may be imported.
+     * @var bool
+     */
+    protected $blocked = false;
+
+    /**
+     * Names in the zip that match no Identifier in the spreadsheet.
+     * @var string[]
+     */
+    protected $mismatches = [];
+
+    /**
+     * Names that operating systems add to zips; never counted as mismatches.
+     */
+    const IGNORED_NAMES = ['__MACOSX', 'Thumbs.db', 'desktop.ini'];
+
+    /**
+     * List the folders and files next to the spreadsheet whose name matches no
+     * Identifier in it, the same way media is matched to rows: a folder by its
+     * name, a file by its name without the extension.
+     *
+     * @return string[] e.g. ["Box_401_0013 (folder)", "scan_07.tif (file)"]
+     */
+    protected function findMismatches()
+    {
+        $csvPath = $this->getArg('filepath');
+        $identifiers = $this->readIdentifiers($csvPath);
+        if ($identifiers === null) {
+            // Can't read the spreadsheet here; CSV Import reports that itself.
+            return [];
+        }
+
+        $mismatches = [];
+        foreach (scandir(dirname($csvPath)) as $name) {
+            $path = dirname($csvPath) . DIRECTORY_SEPARATOR . $name;
+            if ($name[0] === '.' || in_array($name, self::IGNORED_NAMES, true) || $path === $csvPath) {
+                continue;
+            }
+            if (is_dir($path)) {
+                if (!isset($identifiers[$name])) {
+                    $mismatches[] = "$name (folder)";
+                }
+            } elseif (!isset($identifiers[pathinfo($name, PATHINFO_FILENAME)])) {
+                $mismatches[] = "$name (file)";
+            }
+        }
+        return $mismatches;
+    }
+
+    /**
+     * The Identifier column's values, as keys. Null if the file can't be read.
+     *
+     * @param string $csvPath
+     * @return array|null
+     */
+    protected function readIdentifiers($csvPath)
+    {
+        $handle = is_file($csvPath) ? fopen($csvPath, 'r') : false;
+        if (!$handle) {
+            return null;
+        }
+        $column = (int) $this->getArg('identifier_column', 0);
+        $delimiter = $this->getArg('delimiter', ',');
+        $enclosure = $this->getArg('enclosure', '"');
+        $escape = $this->getArg('escape', '\\');
+
+        $identifiers = [];
+        $header = true;
+        while (($line = fgetcsv($handle, null, $delimiter, $enclosure, $escape)) !== false) {
+            if ($header) {
+                $header = false;
+                continue;
+            }
+            $value = trim((string) ($line[$column] ?? ''));
+            if ($value !== '') {
+                $identifiers[$value] = true;
+            }
+        }
+        fclose($handle);
+        return $identifiers;
+    }
+
+    /**
+     * A short, plain message for the job log saying what didn't match and how
+     * to fix it.
+     *
+     * @param string[] $mismatches
+     * @return string
+     */
+    protected function mismatchMessage(array $mismatches)
+    {
+        $count = count($mismatches);
+        $list = array_slice($mismatches, 0, 50);
+        $more = $count > 50 ? "\n - and " . ($count - 50) . " more" : '';
+        return "Not imported. Nothing was added.\n"
+            . ($count === 1 ? "1 item in the zip doesn't" : "$count items in the zip don't")
+            . " match any Identifier in the spreadsheet:\n - "
+            . implode("\n - ", $list) . $more . "\n"
+            . "To fix: rename each one to match the Identifier in its spreadsheet row, "
+            . "or add a row for it, or remove it from the zip. Then upload the zip again.";
     }
 
     /**
@@ -179,6 +296,18 @@ class Import extends CSVImport\Job\Import
      */
     protected function endJob()
     {
+        if ($this->blocked) {
+            $this->hasErr = true;
+            $this->setCommentWithLink('<strong>Not imported.</strong> See Job details.');
+            try {
+                $this->cleanTempFiles();
+            } catch (\Exception $e) {
+                $this->getServiceLocator()->get('Omeka\Logger')->err("Could not clean temp files\n" . $e->getMessage());
+            }
+            parent::endJob();
+            return;
+        }
+
         if (!$this->hasErr && !empty($this->fileMap)) {
             $this->hasErr = true;
 
@@ -228,6 +357,12 @@ class Import extends CSVImport\Job\Import
      */
     protected function processBatchData(array $data)
     {
+        if ($this->blocked) {
+            // The folder check failed: import nothing.
+            $this->hasErr = true;
+            return;
+        }
+
         // Modify batch data to include media info
         foreach ($data as $key => &$item) {
             $identifier = $item['o-module-csv-import:resource-identifier'];
